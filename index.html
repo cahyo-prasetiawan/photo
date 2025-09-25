@@ -1,0 +1,299 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Photobox Sederhana</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #f0f4f8;
+            color: #1f2937;
+        }
+        #countdown {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            font-size: 5rem;
+            font-weight: bold;
+            color: white;
+            text-shadow: 0 0 10px rgba(0,0,0,0.8);
+            display: none;
+            z-index: 10;
+        }
+        .polaroid-effect {
+            background-color: white;
+            padding: 1rem;
+            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -1px rgba(0, 0, 0, 0.06);
+            transform: rotate(var(--rotate-deg, 0deg));
+            transition: transform 0.3s ease-in-out;
+            max-width: 100%;
+        }
+        .polaroid-effect img {
+            width: 100%;
+            display: block;
+        }
+    </style>
+</head>
+<body class="flex flex-col items-center justify-center min-h-screen p-4">
+
+    <div class="bg-white p-6 sm:p-10 rounded-xl shadow-2xl max-w-2xl w-full text-center">
+        <h1 class="text-3xl sm:text-4xl font-extrabold mb-2">Photobox</h1>
+        <p class="text-lg text-gray-500 mb-6">Ambil fotomu sekarang!</p>
+
+        <!-- Pemilihan Kamera -->
+        <div class="mb-4">
+            <label for="cameraSelection" class="block text-sm font-medium text-gray-700 mb-2">Pilih Kamera:</label>
+            <select id="cameraSelection" class="block w-full px-3 py-2 text-base border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500"></select>
+        </div>
+
+        <div class="relative w-full aspect-video bg-gray-200 rounded-lg overflow-hidden border-4 border-gray-300 shadow-inner">
+            <video id="videoElement" class="w-full h-full object-cover" autoplay playsinline></video>
+            <canvas id="canvasElement" class="absolute inset-0 w-full h-full object-cover hidden"></canvas>
+            <div id="countdown" class="hidden"></div>
+        </div>
+        
+        <div class="mt-8 flex justify-center space-x-4">
+            <button id="captureButton" class="bg-blue-600 hover:bg-blue-700 text-white font-bold py-3 px-8 rounded-full shadow-lg transition-all duration-300 transform hover:scale-105">
+                Ambil Foto!
+            </button>
+            <button id="createCollageButton" class="bg-purple-600 hover:bg-purple-700 text-white font-bold py-3 px-8 rounded-full shadow-lg transition-all duration-300 transform hover:scale-105" disabled>
+                Buat Kolase
+            </button>
+        </div>
+
+        <div id="photoResult" class="mt-8 hidden">
+            <h2 class="text-2xl font-bold mb-4 text-gray-700">Hasil Foto Anda:</h2>
+            <!-- Wadah untuk grid foto -->
+            <div id="photoGrid" class="grid grid-cols-2 md:grid-cols-3 gap-4"></div>
+        </div>
+        
+        <div id="collageResult" class="mt-12 hidden">
+            <h2 class="text-2xl font-bold mb-4 text-gray-700">Kolase Foto:</h2>
+            <img id="collage-img" class="w-full rounded-lg shadow-xl border-4 border-purple-200" alt="Kolase Foto">
+            <a id="downloadCollageButton" href="#" download="photobox-kolase.png" class="mt-4 inline-block bg-green-600 hover:bg-green-700 text-white font-bold py-2 px-6 rounded-full shadow-md transition-all duration-300">
+                Unduh Kolase
+            </a>
+        </div>
+
+        <div id="errorMessage" class="mt-6 text-red-500 font-medium hidden">
+            Maaf, kami tidak dapat mengakses kamera. Pastikan Anda memberikan izin akses.
+        </div>
+    </div>
+
+    <script>
+        const video = document.getElementById('videoElement');
+        const canvas = document.getElementById('canvasElement');
+        const button = document.getElementById('captureButton');
+        const createCollageButton = document.getElementById('createCollageButton');
+        const photoGrid = document.getElementById('photoGrid');
+        const photoResult = document.getElementById('photoResult');
+        const collageResult = document.getElementById('collageResult');
+        const collageImg = document.getElementById('collage-img');
+        const downloadCollageButton = document.getElementById('downloadCollageButton');
+        const errorMessage = document.getElementById('errorMessage');
+        const countdownDisplay = document.getElementById('countdown');
+        const cameraSelection = document.getElementById('cameraSelection');
+
+        let isCameraActive = false;
+        const capturedPhotos = [];
+        
+        // Memuat daftar kamera yang tersedia
+        async function loadCameras() {
+            try {
+                const devices = await navigator.mediaDevices.enumerateDevices();
+                const videoDevices = devices.filter(device => device.kind === 'videoinput');
+
+                if (videoDevices.length > 0) {
+                    videoDevices.forEach(device => {
+                        const option = document.createElement('option');
+                        option.value = device.deviceId;
+                        option.text = device.label || `Kamera ${cameraSelection.options.length + 1}`;
+                        cameraSelection.appendChild(option);
+                    });
+                    // Mulai dengan kamera pertama secara default
+                    startCamera(cameraSelection.value);
+                } else {
+                    errorMessage.textContent = 'Tidak ada kamera yang terdeteksi.';
+                    errorMessage.classList.remove('hidden');
+                    button.disabled = true;
+                    button.textContent = 'Kamera Tidak Tersedia';
+                }
+            } catch (err) {
+                console.error("Error enumerating devices:", err);
+                errorMessage.textContent = 'Gagal memuat daftar kamera. Pastikan izin telah diberikan.';
+                errorMessage.classList.remove('hidden');
+                button.disabled = true;
+                button.textContent = 'Kamera Tidak Tersedia';
+            }
+        }
+
+        // Memulai kamera berdasarkan deviceId
+        async function startCamera(deviceId) {
+            if (isCameraActive) {
+                // Hentikan video stream yang sedang berjalan jika ada
+                const stream = video.srcObject;
+                if (stream) {
+                    const tracks = stream.getTracks();
+                    tracks.forEach(track => track.stop());
+                }
+            }
+            
+            try {
+                const constraints = { video: { deviceId: { exact: deviceId } } };
+                const stream = await navigator.mediaDevices.getUserMedia(constraints);
+                video.srcObject = stream;
+                isCameraActive = true;
+                video.onloadedmetadata = () => {
+                    video.play();
+                    // Atur ukuran kanvas foto agar sesuai dengan video
+                    canvas.width = video.videoWidth;
+                    canvas.height = video.videoHeight;
+                };
+                button.disabled = false;
+                button.textContent = 'Ambil Foto!';
+                errorMessage.classList.add('hidden');
+            } catch (err) {
+                console.error("Error accessing camera:", err);
+                let userMessage = 'Maaf, kami tidak dapat mengakses kamera.';
+                if (err.name === 'NotAllowedError' || err.name === 'SecurityError') {
+                    userMessage += ' Pastikan Anda memberikan izin akses.';
+                } else if (err.name === 'NotFoundError') {
+                    userMessage += ' Tidak ada kamera yang terdeteksi.';
+                } else if (err.name === 'NotReadableError' || err.name === 'OverconstrainedError') {
+                    userMessage += ' Kamera mungkin sedang digunakan oleh aplikasi lain atau tidak tersedia.';
+                } else {
+                    userMessage += ` Silakan coba lagi. Rincian kesalahan: ${err.message || 'Tidak ada detail kesalahan.'}`;
+                }
+                errorMessage.textContent = userMessage;
+                errorMessage.classList.remove('hidden');
+                button.disabled = true;
+                button.textContent = 'Kamera Tidak Tersedia';
+            }
+        }
+
+        // Fungsi hitung mundur
+        function startCountdown(duration) {
+            let timer = duration;
+            countdownDisplay.textContent = timer;
+            countdownDisplay.classList.remove('hidden');
+
+            const countdownInterval = setInterval(() => {
+                timer--;
+                if (timer > 0) {
+                    countdownDisplay.textContent = timer;
+                } else {
+                    clearInterval(countdownInterval);
+                    countdownDisplay.classList.add('hidden');
+                    takePhoto();
+                }
+            }, 1000);
+        }
+
+        // Fungsi mengambil foto
+        function takePhoto() {
+            const context = canvas.getContext('2d');
+            
+            // Gambar frame video ke canvas
+            context.drawImage(video, 0, 0, canvas.width, canvas.height);
+
+            // Dapatkan data gambar dari canvas
+            const imageDataUrl = canvas.toDataURL('image/png');
+
+            // Simpan foto di array
+            capturedPhotos.unshift(imageDataUrl); // Tambahkan ke depan array
+            
+            // Aktifkan tombol kolase jika ada setidaknya 2 foto
+            if (capturedPhotos.length >= 2) {
+                createCollageButton.disabled = false;
+            }
+
+            // Buat elemen untuk foto baru
+            const photoItem = document.createElement('div');
+            photoItem.className = 'relative rounded-lg overflow-hidden';
+            photoItem.style.setProperty('--rotate-deg', `${(Math.random() - 0.5) * 10}deg`);
+
+            const polaroidContainer = document.createElement('div');
+            polaroidContainer.className = 'polaroid-effect';
+            
+            const imgElement = document.createElement('img');
+            imgElement.src = imageDataUrl;
+            imgElement.className = 'w-full h-full object-cover';
+            imgElement.alt = 'Foto hasil tangkapan';
+
+            const downloadLink = document.createElement('a');
+            downloadLink.href = imageDataUrl;
+            downloadLink.download = `photobox-foto-${Date.now()}.png`;
+            downloadLink.className = 'absolute inset-0 flex items-center justify-center bg-black bg-opacity-50 text-white opacity-0 group-hover:opacity-100 transition-opacity duration-300';
+            downloadLink.innerHTML = `<svg xmlns="http://www.w3.org/2000/svg" class="h-10 w-10 text-white" viewBox="0 0 20 20" fill="currentColor">
+                                        <path fill-rule="evenodd" d="M3 17a1 1 0 011-1h12a1 1 0 110 2H4a1 1 0 01-1-1zM6.293 6.707a1 1 0 010-1.414L9 2.586V13a1 1 0 11-2 0V4.414L4.707 7.707a1 1 0 01-1.414-1.414l5-5a1 1 0 011.414 0l5 5a1 1 0 11-1.414 1.414L10 4.414V13a1 1 0 11-2 0V6.707z" clip-rule="evenodd" />
+                                     </svg>`;
+
+            polaroidContainer.appendChild(imgElement);
+            polaroidContainer.appendChild(downloadLink);
+            photoItem.appendChild(polaroidContainer);
+            
+            // Tambahkan foto baru ke bagian atas grid
+            photoGrid.prepend(photoItem);
+            
+            // Pastikan wadah hasil terlihat
+            photoResult.classList.remove('hidden');
+        }
+        
+        // Fungsi untuk membuat kolase
+        async function createCollage() {
+            if (capturedPhotos.length === 0) {
+                alert('Silakan ambil setidaknya satu foto terlebih dahulu.');
+                return;
+            }
+
+            const collageCanvas = document.createElement('canvas');
+            const collageContext = collageCanvas.getContext('2d');
+            const photosToUse = capturedPhotos.slice(0, 4); // Ambil hingga 4 foto terakhir
+            
+            // Atur ukuran kanvas kolase
+            const photoWidth = video.videoWidth;
+            const photoHeight = video.videoHeight;
+            const gridCols = photosToUse.length > 1 ? 2 : 1;
+            const gridRows = Math.ceil(photosToUse.length / gridCols);
+            collageCanvas.width = photoWidth * gridCols;
+            collageCanvas.height = photoHeight * gridRows;
+
+            // Gambar foto-foto ke dalam kolase
+            for (let i = 0; i < photosToUse.length; i++) {
+                const img = new Image();
+                img.src = photosToUse[i];
+                const x = (i % gridCols) * photoWidth;
+                const y = Math.floor(i / gridCols) * photoHeight;
+                await new Promise(resolve => img.onload = resolve);
+                collageContext.drawImage(img, x, y, photoWidth, photoHeight);
+            }
+
+            // Tampilkan kolase
+            const collageDataUrl = collageCanvas.toDataURL('image/png');
+            collageImg.src = collageDataUrl;
+            downloadCollageButton.href = collageDataUrl;
+            collageResult.classList.remove('hidden');
+        }
+
+        // Menambahkan event listener ke tombol
+        button.addEventListener('click', () => {
+            if (isCameraActive) {
+                startCountdown(3); // Mulai hitung mundur 3 detik
+            }
+        });
+
+        createCollageButton.addEventListener('click', createCollage);
+
+        // Menambahkan event listener untuk pemilihan kamera
+        cameraSelection.addEventListener('change', (event) => {
+            startCamera(event.target.value);
+        });
+
+        // Mulai kamera saat halaman dimuat
+        window.onload = loadCameras;
+    </script>
+</body>
+</html>
